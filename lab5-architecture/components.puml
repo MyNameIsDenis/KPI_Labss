@@ -1,0 +1,181 @@
+@startuml
+title Lab 5 — Компонентна діаграма банківського застосунку (UML Component)
+
+skinparam backgroundColor #FFFFFF
+skinparam componentStyle uml2
+skinparam shadowing false
+skinparam roundcorner 6
+skinparam defaultFontName "Segoe UI"
+skinparam defaultFontSize 12
+skinparam packageStyle rectangle
+skinparam nodesep 45
+skinparam ranksep 55
+skinparam linetype ortho
+
+skinparam rectangle {
+    BorderColor #262626
+    BackgroundColor #FAFAFA
+}
+skinparam package {
+    BorderColor #8C8C8C
+    BackgroundColor #FFFFFF
+}
+skinparam component {
+    BackgroundColor #E6F4FF
+    BorderColor #1677FF
+    BackgroundColor<<external>> #FFF7E6
+    BorderColor<<external>> #D48806
+}
+skinparam database {
+    BackgroundColor #F6FFED
+    BorderColor #389E0D
+}
+skinparam interface {
+    BackgroundColor #FFFFFF
+    BorderColor #595959
+}
+
+rectangle "«system» Мобільний банківський застосунок" as SYS {
+
+    component "MobileApp\n(Flutter 3, iOS/Android)" as App
+
+    interface "IRestApi" as IRest
+    interface "IPaymentInbound" as IPayIn
+
+    component "Core Backend\n(Модульний моноліт: Java 21, Spring Boot 3)" as BE {
+        portin "restIn" as pRest
+        portin "sepIn" as pSep
+        portout "smsOut" as pSms
+        portout "pushOut" as pPush
+        portout "idpOut" as pIdp
+
+        component "BankingRestAPI\n(REST /api/v1)" as API
+        component "IncomingPaymentAdapter\n(UC-11)" as IN
+
+        package "Модуль Auth" as modAuth {
+            component "AuthService\n(UC-01, 02, 10)" as AUTH
+            component "ClientRepository\n(CLIENT, DEVICE)" as CLR
+            AUTH ..> CLR
+        }
+
+        package "Модуль Accounts" as modAcc {
+            component "AccountService\n(UC-03, 04, 08, 09, 12)" as ACC
+            component "AccountRepository\n(ACCOUNT, ACCOUNT_HOLDER,\nCARD, LEDGER_ENTRY)" as AR
+            ACC ..> AR
+        }
+
+        package "Модуль Transfers" as modTr {
+            component "TransferService\n(UC-05, 07)" as TS
+            component "LimitService\n(FR-03b, FR-04)" as LS
+            component "TransferRepository\n(TRANSFER, PAYEE)" as TR
+            TS ..> TR
+            LS ..> TR
+        }
+
+        package "Модуль Confirmation" as modConf {
+            component "ConfirmationService\n(UC-06)" as CS
+            component "ExpiryScheduler\n(кожні 30 с, FR-13)" as SCH
+            component "ConfirmationRepository\n(CONFIRMATION)" as CR
+            CS ..> CR
+        }
+
+        package "Модуль Notifications" as modNot {
+            component "NotificationService\n(FR-14, FR-15)" as NS
+            component "NotificationRepository\n(NOTIFICATION)" as NR
+            NS ..> NR
+        }
+
+        interface "IAuth" as IAuth
+        interface "IAccountQuery" as IAccQ
+        interface "IAccountLedger" as IAccLed
+        interface "ITransfer" as ITr
+        interface "ILimitCheck" as ILim
+        interface "IConfirmation" as IConf
+        interface "IConfirmationListener" as IConfL
+        interface "IExpiry" as IExp
+        interface "IClientLookup" as IClLkp
+        interface "INotify" as INot
+
+        ' Вхідні порти -> API / Adapter
+        pRest -down-> API
+        pSep -down-> IN
+
+        ' Provided-інтерфейси модулів (lollipop)
+        IAuth -down- AUTH
+        IClLkp -down- AUTH
+        IAccQ -down- ACC
+        IAccLed -down- AR
+        ITr -down- TS
+        IConfL -down- TS
+        ILim -down- LS
+        IConf -down- CS
+        IExp -down- CS
+        INot -down- NS
+
+        ' Required-інтерфейси між модулями (socket)
+        API -down-( IAuth
+        API -down-( IAccQ
+        API -down-( ITr
+
+        ACC -down-( IConf : UC-09 include UC-06
+
+        TS -down-( ILim
+        TS -down-( IConf
+        TS -down-( IAccLed
+
+        LS -down-( IAccLed
+
+        CS -up-( IConfL : onConfirmationExpired()
+        SCH -down-( IExp : expireOverdue()
+
+        IN -down-( IAccLed
+        IN -down-( INot
+
+        NS -down-( IClLkp : pushToken
+
+        ' Асинхронна подія (Тема 11.8)
+        TS ..> NS : «event»\npublishStatusChanged()
+
+        ' Вихідні порти до зовнішніх інтеграцій
+        CS -down-> pSms
+        NS -down-> pPush
+        AUTH -down-> pIdp
+    }
+
+    database "Core Banking DB\n(PostgreSQL 16)" as DB
+
+    ' Вхідні інтерфейси системи (lollipop/socket)
+    IRest -down- pRest
+    App -down-( IRest
+
+    IPayIn -down- pSep
+
+    ' Доступ репозиторіїв до спільної БД (модульний моноліт, JDBC)
+    CLR ..> DB : JDBC
+    AR ..> DB : JDBC
+    TR ..> DB : JDBC
+    CR ..> DB : JDBC
+    NR ..> DB : JDBC
+}
+
+rectangle "Зовнішні системи (поза межею)" as EXT {
+    interface "ISms" as ISms
+    interface "IPush" as IPush
+    interface "IIdentity" as IIdp
+
+    component "SmsGateway" as SMS <<external>>
+    component "PushProvider\n(FCM / APNs)" as PUSH <<external>>
+    component "Платіжна система\n(СЕП НБУ — UC-11)" as PAY <<external>>
+    component "BankID НБУ\n(Identity / OAuth 2.0)" as IDP <<external>>
+
+    ISms -down- SMS
+    IPush -down- PUSH
+    IIdp -down- IDP
+}
+
+pSms -down-( ISms
+pPush -down-( IPush
+pIdp -down-( IIdp
+PAY -up-( IPayIn
+
+@enduml
